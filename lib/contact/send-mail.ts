@@ -9,8 +9,6 @@ import {
   buildContactEmail,
   CONTACT_RECIPIENT,
   MailNotConfiguredError,
-  resolveFormSubmitOrigin,
-  resolvePublicSiteOrigin,
 } from './message';
 import type { ContactMessage } from './schema';
 
@@ -88,56 +86,6 @@ async function deliverWithResend(message: ContactMessage): Promise<void> {
   }
 }
 
-/**
- * Delivers via FormSubmit's AJAX API. Works with Outlook.com recipients without
- * SMTP AUTH. FormSubmit only supports its built-in templates (not custom HTML).
- */
-async function deliverWithFormSubmit(message: ContactMessage): Promise<void> {
-  const email = buildContactEmail(message);
-  if (email.to !== CONTACT_RECIPIENT) {
-    throw new Error('Refusing to deliver to an unexpected recipient.');
-  }
-
-  const formOrigin = resolveFormSubmitOrigin(process.env);
-  const publicOrigin = resolvePublicSiteOrigin(process.env);
-
-  const response = await fetch(`https://formsubmit.co/ajax/${CONTACT_RECIPIENT}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Origin: formOrigin,
-      Referer: `${formOrigin}/contact`,
-    },
-    body: JSON.stringify({
-      name: message.name,
-      email: message.email,
-      phone: message.phone || 'Not provided',
-      childAge: message.childAge || 'Not provided',
-      message: message.message,
-      _replyto: message.email,
-      _subject: email.subject,
-      _template: 'box',
-      // Real visitor site for the notification body; activation stays on formOrigin.
-      _url: `${publicOrigin}/contact`,
-    }),
-  });
-
-  const payload = (await response.json().catch(() => null)) as
-    | { success?: string | boolean; message?: string }
-    | null;
-
-  const success = payload?.success === true || payload?.success === 'true';
-  if (!response.ok || !success) {
-    const detail = payload?.message || `FormSubmit returned HTTP ${response.status}`;
-    const err = new Error(detail);
-    if (/activation/i.test(detail)) {
-      Object.assign(err, { responseCode: 403, code: 'formsubmit_activation_required' });
-    }
-    throw err;
-  }
-}
-
 async function deliverWithSmtp(message: ContactMessage): Promise<void> {
   const { user, password, host, port } = assertSmtpConfig(process.env);
   const email = buildContactEmail(message);
@@ -198,20 +146,26 @@ async function deliverWithSmtp(message: ContactMessage): Promise<void> {
   }
 }
 
+export type ServerMailDeliveryResult =
+  | { status: 'delivered' }
+  | { status: 'use_client_formsubmit' }
+  | { status: 'failed'; error: unknown };
+
 /**
- * Delivers one contact message to the clinic mailbox.
- * Order: Resend (branded HTML) → FormSubmit (reliable Outlook path).
- * SMTP is opt-in only via CONTACT_DELIVERY=smtp; personal Outlook.com often
- * blocks SMTP AUTH (5.7.139), so it must not mask FormSubmit errors.
+ * Attempts server-side delivery only (Resend / optional SMTP).
+ * FormSubmit must run in the browser: Cloudflare challenges Vercel IPs.
  */
-export async function deliverContactMessage(message: ContactMessage): Promise<void> {
+export async function tryServerMailDelivery(
+  message: ContactMessage,
+): Promise<ServerMailDeliveryResult> {
   if (process.env.RESEND_API_KEY?.trim()) {
     try {
       await deliverWithResend(message);
-      return;
+      return { status: 'delivered' };
     } catch (error) {
-      // Invalid/placeholder keys should not block the Outlook-safe FormSubmit path.
-      if (!(error instanceof MailNotConfiguredError)) throw error;
+      if (!(error instanceof MailNotConfiguredError)) {
+        return { status: 'failed', error };
+      }
     }
   }
 
@@ -219,16 +173,16 @@ export async function deliverContactMessage(message: ContactMessage): Promise<vo
   if (preferSmtp) {
     try {
       await deliverWithSmtp(message);
-      return;
+      return { status: 'delivered' };
     } catch (error) {
-      if (!isOutlookSmtpAuthDisabledError(error)) throw error;
+      if (!isOutlookSmtpAuthDisabledError(error)) {
+        return { status: 'failed', error };
+      }
       console.error(
-        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Falling back to FormSubmit.',
+        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Using browser FormSubmit instead.',
       );
     }
   }
 
-  // Do not fall back to Outlook SMTP here. Credentials may exist, but personal
-  // Outlook.com rejects SMTP AUTH and that failure was hiding FormSubmit activation errors.
-  await deliverWithFormSubmit(message);
+  return { status: 'use_client_formsubmit' };
 }
