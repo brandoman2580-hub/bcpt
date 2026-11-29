@@ -265,9 +265,9 @@ export default function ResourcesPage() {
                 icon: Download,
                 iconClassName: "bg-gradient-to-br from-green-400 to-lime-400",
                 items: [
-                  { label: "Everyday routines as language opportunities" },
-                  { label: "Simple songs and rhymes for language learning" },
-                  { label: "Play-based activities to build communication" },
+                  { label: "Everyday routines (bath time, meals, bedtime, etc.) as language opportunities." },
+                  { label: "Simple songs and repeat rhymes for language learning and positive interaction." },
+                  { label: "Use play-based activities to build communication. Model words and phrases with cars, dolls, blocks, etc." },
                 ],
               },
               {

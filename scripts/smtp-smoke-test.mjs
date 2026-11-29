@@ -1,7 +1,7 @@
 /**
- * Sends one test message using FormSubmit / Resend / SMTP (same order as the app).
+ * Sends one test message using FormSubmit with the same origin rules as the app.
  *
- * Usage: npx tsx scripts/smtp-smoke-test.mjs
+ * Usage: node scripts/smtp-smoke-test.mjs
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,16 +28,37 @@ function loadEnvLocal() {
 
 loadEnvLocal();
 
-// Avoid server-only guard by calling FormSubmit the same way send-mail does.
 const CONTACT_RECIPIENT = 'bcptspeechservices@outlook.com';
+const CANONICAL_SITE_ORIGIN = 'https://bcpt-swart.vercel.app';
+const FORMSUBMIT_ACTIVATED_ORIGIN = 'http://localhost:3000';
+
+function resolveFormSubmitOrigin(env) {
+  const explicit = env.CONTACT_FORMSUBMIT_ORIGIN?.trim().replace(/\/$/, '');
+  if (explicit) return explicit;
+  return FORMSUBMIT_ACTIVATED_ORIGIN;
+}
+
+function resolvePublicSiteOrigin(env) {
+  const explicit = env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, '');
+  if (explicit) return explicit;
+  const vercel = env.VERCEL_URL?.trim().replace(/\/$/, '');
+  if (vercel) return `https://${vercel}`;
+  return CANONICAL_SITE_ORIGIN;
+}
+
+const formOrigin = resolveFormSubmitOrigin(process.env);
+const publicOrigin = resolvePublicSiteOrigin(process.env);
+
+console.log('FormSubmit origin:', formOrigin);
+console.log('Public site origin:', publicOrigin);
 
 const response = await fetch(`https://formsubmit.co/ajax/${CONTACT_RECIPIENT}`, {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
-    Origin: 'http://localhost:3000',
-    Referer: 'http://localhost:3000/contact',
+    Origin: formOrigin,
+    Referer: `${formOrigin}/contact`,
   },
   body: JSON.stringify({
     name: 'SMTP Smoke Test',
@@ -47,7 +68,8 @@ const response = await fetch(`https://formsubmit.co/ajax/${CONTACT_RECIPIENT}`, 
     message: 'This is an automated smoke test from scripts/smtp-smoke-test.mjs.',
     _replyto: 'smoke-test@example.com',
     _subject: 'Website message from SMTP Smoke Test',
-    _template: 'table',
+    _template: 'box',
+    _url: `${publicOrigin}/contact`,
   }),
 });
 
@@ -62,7 +84,7 @@ if (payload?.success === true || payload?.success === 'true') {
 
 if (typeof payload?.message === 'string' && /activation/i.test(payload.message)) {
   console.error(
-    'FormSubmit needs a one-time activation. Check the inbox for bcptspeechservices@outlook.com, click Activate Form, then re-run this script.',
+    'FormSubmit needs a one-time activation for this origin. Check bcptspeechservices@outlook.com for Activate Form, click it, then re-run.',
   );
   process.exit(2);
 }
