@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assertSmtpConfig, buildContactEmail, CONTACT_RECIPIENT, MailNotConfiguredError } from './message';
 import { createRateLimiter } from './rate-limit';
-import { parseContactForm, type ContactMessage } from './schema';
+import { formatPhoneInput, formatUsPhone, normalizePhoneDigits } from './phone';
+import { parseContactForm, validateContactFields, type ContactMessage } from './schema';
 
 function validForm(overrides: Record<string, string> = {}): FormData {
   const formData = new FormData();
@@ -90,6 +91,51 @@ test('rejects a short message and an invalid phone number', () => {
   const phone = parseContactForm(validForm({ phone: 'call me' }));
   assert.equal(phone.status, 'invalid');
   if (phone.status === 'invalid') assert.match(phone.fieldErrors?.phone ?? '', /phone number/);
+
+  const incomplete = parseContactForm(validForm({ phone: '(509) 499' }));
+  assert.equal(incomplete.status, 'invalid');
+  if (incomplete.status === 'invalid') assert.match(incomplete.fieldErrors?.phone ?? '', /10-digit/);
+});
+
+test('normalizes phone numbers to a US display format', () => {
+  const parsed = parseContactForm(validForm({ phone: '15094996047' }));
+  assert.equal(parsed.status, 'valid');
+  if (parsed.status !== 'valid') return;
+  assert.equal(parsed.message.phone, '(509) 499-6047');
+});
+
+test('formats phone input as the user types', () => {
+  assert.equal(normalizePhoneDigits('1 (509) 499-6047'), '5094996047');
+  assert.equal(formatPhoneInput('509'), '(509');
+  assert.equal(formatPhoneInput('509499'), '(509) 499');
+  assert.equal(formatPhoneInput('5094996047'), '(509) 499-6047');
+  assert.equal(formatUsPhone('509.499.6047'), '(509) 499-6047');
+});
+
+test('client validation mirrors server rules', () => {
+  const valid = validateContactFields({
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    phone: '(509) 499-6047',
+    childAge: '2 years old',
+    message: 'I would like to ask about an evaluation.',
+  });
+  assert.equal(valid.ok, true);
+
+  const invalid = validateContactFields({
+    name: '',
+    email: 'not-an-email',
+    phone: '(509) 4',
+    childAge: '2 <years>',
+    message: 'Short',
+  });
+  assert.equal(invalid.ok, false);
+  if (invalid.ok) return;
+  assert.equal(invalid.fieldErrors.name, 'Please enter your name.');
+  assert.match(invalid.fieldErrors.email ?? '', /email/);
+  assert.match(invalid.fieldErrors.phone ?? '', /10-digit/);
+  assert.match(invalid.fieldErrors.childAge ?? '', /age/);
+  assert.match(invalid.fieldErrors.message ?? '', /10 characters/);
 });
 
 test('allows an empty phone and child age', () => {
@@ -109,6 +155,7 @@ test('builds mail only to the clinic mailbox', () => {
       name: 'Ada\r\nBcc: attacker@example.com',
       message: 'Hello\r\nBcc: attacker@example.com\r\n--boundary\r\nContent-Type: text/html',
     }),
+    { NEXT_PUBLIC_SITE_URL: 'https://example.com' },
   );
 
   assert.equal(email.to, CONTACT_RECIPIENT);
@@ -117,21 +164,71 @@ test('builds mail only to the clinic mailbox', () => {
   assert.match(email.text, /^ /m);
   assert.equal(email.text.includes('\nBcc:'), false);
   assert.equal(email.text.includes('\nContent-Type:'), false);
+  assert.match(email.html, /Blossoming Connections/);
+  assert.match(email.html, /bcpt-icon-email\.png/);
+  assert.equal(email.html.includes('<script'), false);
+  assert.match(email.html, /Hello<br \/>/);
+  assert.equal(email.logoUrl, 'https://example.com/bcpt-icon-email.png');
 });
 
 test('refuses an SMTP login that is not the clinic mailbox', () => {
+  const validTransport = {
+    SMTP_HOST: 'smtp-mail.outlook.com',
+    SMTP_PORT: '587',
+  };
+
   assert.throws(
-    () => assertSmtpConfig({ SMTP_USER: 'attacker@example.com', SMTP_PASSWORD: 'long-enough-password' }),
+    () =>
+      assertSmtpConfig({
+        SMTP_USER: 'attacker@example.com',
+        SMTP_PASSWORD: 'long-enough-password',
+        ...validTransport,
+      }),
     MailNotConfiguredError,
   );
-  assert.throws(() => assertSmtpConfig({ SMTP_USER: CONTACT_RECIPIENT, SMTP_PASSWORD: '' }), MailNotConfiguredError);
+  assert.throws(
+    () => assertSmtpConfig({ SMTP_USER: CONTACT_RECIPIENT, SMTP_PASSWORD: '', ...validTransport }),
+    MailNotConfiguredError,
+  );
+  assert.throws(
+    () =>
+      assertSmtpConfig({
+        SMTP_USER: CONTACT_RECIPIENT,
+        SMTP_PASSWORD: 'your-microsoft-app-password',
+        ...validTransport,
+      }),
+    MailNotConfiguredError,
+  );
+  assert.throws(
+    () =>
+      assertSmtpConfig({
+        SMTP_USER: CONTACT_RECIPIENT,
+        SMTP_PASSWORD: 'app-password-value',
+        SMTP_HOST: 'not a host',
+        SMTP_PORT: '587',
+      }),
+    MailNotConfiguredError,
+  );
+  assert.throws(
+    () =>
+      assertSmtpConfig({
+        SMTP_USER: CONTACT_RECIPIENT,
+        SMTP_PASSWORD: 'app-password-value',
+        SMTP_HOST: 'smtp-mail.outlook.com',
+        SMTP_PORT: 'abc',
+      }),
+    MailNotConfiguredError,
+  );
 
   const config = assertSmtpConfig({
     SMTP_USER: 'BCPTSpeechServices@outlook.com',
-    SMTP_PASSWORD: 'app-password-value',
+    SMTP_PASSWORD: 'abcd efgh ijkl mnop',
+    ...validTransport,
   });
   assert.equal(config.user, CONTACT_RECIPIENT);
-  assert.equal(config.password, 'app-password-value');
+  assert.equal(config.password, 'abcdefghijklmnop');
+  assert.equal(config.host, 'smtp-mail.outlook.com');
+  assert.equal(config.port, 587);
 });
 
 test('rate limit closes after the configured number of attempts', () => {

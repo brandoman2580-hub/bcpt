@@ -1,18 +1,24 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useState } from 'react';
 import { Send } from 'lucide-react';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
 import { Label } from '@/app/components/ui/label';
 import { Textarea } from '@/app/components/ui/textarea';
-import type { ContactActionResult, ContactField } from '@/lib/contact/schema';
+import { formatPhoneInput } from '@/lib/contact/phone';
+import {
+  validateContactFields,
+  type ContactActionResult,
+  type ContactField,
+  type ContactFieldValues,
+} from '@/lib/contact/schema';
 import { sendContactMessage } from './actions';
 
 const inputClassName =
   'w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-teal-500 focus:ring-2 focus:ring-teal-200 outline-none transition-colors';
 
-const emptyFields = {
+const emptyFields: ContactFieldValues = {
   name: '',
   email: '',
   phone: '',
@@ -25,24 +31,49 @@ function fieldErrorId(field: ContactField): string {
 }
 
 export function ContactForm() {
-  const [fields, setFields] = useState(emptyFields);
+  const [fields, setFields] = useState<ContactFieldValues>(emptyFields);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ContactField, string>>>({});
   const [state, formAction, isPending] = useActionState<ContactActionResult | null, FormData>(
     sendContactMessage,
     null,
   );
-  const fieldErrors = state && !state.ok ? state.fieldErrors : undefined;
+  const [handledState, setHandledState] = useState(state);
 
-  useEffect(() => {
-    if (state?.ok) setFields(emptyFields);
-  }, [state]);
+  // Reset controlled fields when a new successful action result arrives.
+  // Adjusting state during render avoids an effect-driven cascading update.
+  if (state !== handledState) {
+    setHandledState(state);
+    if (state?.ok) {
+      setFields(emptyFields);
+      setFieldErrors({});
+    } else if (state && !state.ok) {
+      setFieldErrors(state.fieldErrors ?? {});
+    }
+  }
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = event.target;
-    setFields((current) => ({ ...current, [name]: value }));
+    const nextValue = name === 'phone' ? formatPhoneInput(value) : value;
+
+    setFields((current) => ({ ...current, [name]: nextValue }));
+    setFieldErrors((current) => {
+      if (!current[name as ContactField]) return current;
+      const next = { ...current };
+      delete next[name as ContactField];
+      return next;
+    });
+  };
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    const result = validateContactFields(fields);
+    if (!result.ok) {
+      event.preventDefault();
+      setFieldErrors(result.fieldErrors);
+    }
   };
 
   return (
-    <form action={formAction} className="space-y-6" aria-busy={isPending}>
+    <form action={formAction} onSubmit={handleSubmit} noValidate className="space-y-6" aria-busy={isPending}>
       <div className="absolute -left-[9999px] h-px w-px overflow-hidden" aria-hidden="true">
         <label htmlFor="contact_trap">Leave this field empty</label>
         <input id="contact_trap" name="contact_trap" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
@@ -62,12 +93,12 @@ export function ContactForm() {
           minLength={1}
           maxLength={100}
           autoComplete="name"
-          aria-invalid={Boolean(fieldErrors?.name)}
-          aria-describedby={fieldErrors?.name ? fieldErrorId('name') : undefined}
+          aria-invalid={Boolean(fieldErrors.name)}
+          aria-describedby={fieldErrors.name ? fieldErrorId('name') : undefined}
           className={inputClassName}
           placeholder="Enter your name"
         />
-        {fieldErrors?.name ? (
+        {fieldErrors.name ? (
           <p id={fieldErrorId('name')} className="mt-1 text-sm text-red-600">
             {fieldErrors.name}
           </p>
@@ -87,12 +118,12 @@ export function ContactForm() {
           onChange={handleChange}
           maxLength={254}
           autoComplete="email"
-          aria-invalid={Boolean(fieldErrors?.email)}
-          aria-describedby={fieldErrors?.email ? fieldErrorId('email') : undefined}
+          aria-invalid={Boolean(fieldErrors.email)}
+          aria-describedby={fieldErrors.email ? fieldErrorId('email') : undefined}
           className={inputClassName}
           placeholder="your.email@example.com"
         />
-        {fieldErrors?.email ? (
+        {fieldErrors.email ? (
           <p id={fieldErrorId('email')} className="mt-1 text-sm text-red-600">
             {fieldErrors.email}
           </p>
@@ -107,17 +138,17 @@ export function ContactForm() {
           id="phone"
           name="phone"
           type="tel"
-          inputMode="tel"
+          inputMode="numeric"
           value={fields.phone}
           onChange={handleChange}
-          maxLength={30}
-          autoComplete="tel"
-          aria-invalid={Boolean(fieldErrors?.phone)}
-          aria-describedby={fieldErrors?.phone ? fieldErrorId('phone') : undefined}
+          maxLength={14}
+          autoComplete="tel-national"
+          aria-invalid={Boolean(fieldErrors.phone)}
+          aria-describedby={fieldErrors.phone ? fieldErrorId('phone') : undefined}
           className={inputClassName}
           placeholder="(555) 123-4567"
         />
-        {fieldErrors?.phone ? (
+        {fieldErrors.phone ? (
           <p id={fieldErrorId('phone')} className="mt-1 text-sm text-red-600">
             {fieldErrors.phone}
           </p>
@@ -136,12 +167,12 @@ export function ContactForm() {
           onChange={handleChange}
           maxLength={40}
           autoComplete="off"
-          aria-invalid={Boolean(fieldErrors?.childAge)}
-          aria-describedby={fieldErrors?.childAge ? fieldErrorId('childAge') : undefined}
+          aria-invalid={Boolean(fieldErrors.childAge)}
+          aria-describedby={fieldErrors.childAge ? fieldErrorId('childAge') : undefined}
           className={inputClassName}
           placeholder="e.g., 2 years old"
         />
-        {fieldErrors?.childAge ? (
+        {fieldErrors.childAge ? (
           <p id={fieldErrorId('childAge')} className="mt-1 text-sm text-red-600">
             {fieldErrors.childAge}
           </p>
@@ -161,12 +192,12 @@ export function ContactForm() {
           minLength={10}
           maxLength={2000}
           rows={5}
-          aria-invalid={Boolean(fieldErrors?.message)}
-          aria-describedby={fieldErrors?.message ? fieldErrorId('message') : undefined}
+          aria-invalid={Boolean(fieldErrors.message)}
+          aria-describedby={fieldErrors.message ? fieldErrorId('message') : undefined}
           className={`${inputClassName} resize-none`}
           placeholder="Tell me about your concerns or what you'd like to discuss..."
         />
-        {fieldErrors?.message ? (
+        {fieldErrors.message ? (
           <p id={fieldErrorId('message')} className="mt-1 text-sm text-red-600">
             {fieldErrors.message}
           </p>

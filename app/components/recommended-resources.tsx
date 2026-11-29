@@ -80,7 +80,7 @@ function packItemHeights(heights: number[], gap: number, maxHeight: number) {
   return pages;
 }
 
-function pagesForMetrics(metrics: CardMetrics[], controlsHeight: number) {
+function pagesForMetrics(metrics: CardMetrics[]) {
   const fullHeights = metrics.map(
     (metric) => metric.chrome + listStackHeight(metric.heights, metric.gap),
   );
@@ -168,7 +168,7 @@ function useResourceCardLayout(layoutKey: string, cards: RecommendedResourceCard
       const resolvedMetrics = metrics as CardMetrics[];
       const controls = grid.querySelector<HTMLElement>("[data-carousel-controls-measure]");
       const controlsHeight = controls?.getBoundingClientRect().height ?? 0;
-      const pageIndexes = pagesForMetrics(resolvedMetrics, controlsHeight);
+      const pageIndexes = pagesForMetrics(resolvedMetrics);
       const nextPages = pageIndexes.map((pages, cardIndex) =>
         pages.map((indexes) => indexes.map((index) => cards[cardIndex].items[index])),
       );
@@ -309,7 +309,7 @@ function ResourceCard({
   return (
     <article
       data-resource-card
-      className="flex h-full flex-col rounded-3xl bg-white p-8"
+      className="flex h-full flex-col overflow-hidden rounded-3xl bg-white p-8"
       style={minHeight ? { minHeight } : undefined}
       onKeyDown={handleKeyDown}
     >
@@ -327,7 +327,7 @@ function ResourceCard({
         </div>
 
         {pages.length > 0 ? (
-          <div className="relative">
+          <div className="relative overflow-hidden">
           <div
             className="grid overflow-hidden"
             {...(hasCarousel

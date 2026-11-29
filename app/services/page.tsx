@@ -177,7 +177,7 @@ export default function ServicesPage() {
                 </div>
                 <div className="flex items-start gap-3">
                   <div className="w-2 h-2 bg-teal-400 rounded-full mt-2 flex-shrink-0"></div>
-                  <p className="text-gray-700">High-tech Augmentative & Alternative Communication devices</p>
+                  <p className="text-gray-700">Mid to High-tech Augmentative & Alternative Communication devices</p>
                 </div>
                 <div className="flex items-start gap-3">
                   <div className="w-2 h-2 bg-teal-400 rounded-full mt-2 flex-shrink-0"></div>
