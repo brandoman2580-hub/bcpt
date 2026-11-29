@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatUsPhone, isCompleteUsPhone, normalizePhoneDigits } from './phone';
 
 export const CONTACT_FIELDS = ['name', 'email', 'phone', 'childAge', 'message'] as const;
 
@@ -8,6 +9,8 @@ const SINGLE_LINE_CONTROL = /[\u0000-\u001F\u007F\u2028\u2029]/;
 const MESSAGE_CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u2028\u2029]/;
 const EMAIL_PATTERN =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const NAME_PATTERN = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'-]{0,99}$/u;
+const CHILD_AGE_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} .,'-]{0,39}$/u;
 const ALLOWED_KEYS = new Set<string>([...CONTACT_FIELDS, 'contact_trap']);
 const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -24,7 +27,7 @@ const contactFormSchema = z
       .min(1, 'Please enter your name.')
       .max(100, 'Please use 100 characters or fewer.')
       .refine((value) => !SINGLE_LINE_CONTROL.test(value) && !/[<>]/.test(value), 'Please enter a valid name.')
-      .refine((value) => /\p{L}|\p{N}/u.test(value), 'Please enter a valid name.'),
+      .refine((value) => NAME_PATTERN.test(value), 'Please enter a valid name.'),
     email: z
       .string({
         required_error: 'Please enter your email address.',
@@ -36,11 +39,15 @@ const contactFormSchema = z
     phone: z
       .string({ invalid_type_error: 'Please enter a valid phone number.' })
       .trim()
-      .max(30, 'Please enter a valid phone number.')
-      .refine(
-        (value) => value === '' || /^[0-9+().\-\s]{7,30}$/.test(value),
-        'Please enter a valid phone number.',
-      )
+      .max(20, 'Please enter a valid phone number.')
+      .refine((value) => {
+        if (value === '') return true;
+        const digits = normalizePhoneDigits(value);
+        // Reject if anything other than phone punctuation/digits was present
+        // beyond what a US number needs, or if incomplete.
+        return isCompleteUsPhone(value) && digits.length === 10;
+      }, 'Please enter a 10-digit phone number.')
+      .transform((value) => (value === '' ? '' : formatUsPhone(value)))
       .optional()
       .default(''),
     childAge: z
@@ -48,7 +55,9 @@ const contactFormSchema = z
       .trim()
       .max(40, 'Please use 40 characters or fewer.')
       .refine(
-        (value) => value === '' || (!SINGLE_LINE_CONTROL.test(value) && !/[<>]/.test(value)),
+        (value) =>
+          value === '' ||
+          (!SINGLE_LINE_CONTROL.test(value) && !/[<>]/.test(value) && CHILD_AGE_PATTERN.test(value)),
         'Please enter a valid age.',
       )
       .optional()
@@ -81,8 +90,35 @@ export type ParsedContactForm =
   | { status: 'invalid'; formError?: string; fieldErrors?: Partial<Record<ContactField, string>> }
   | { status: 'valid'; message: ContactMessage };
 
+export type ContactFieldValues = Record<ContactField, string>;
+
 function isContactField(value: string): value is ContactField {
   return (CONTACT_FIELDS as readonly string[]).includes(value);
+}
+
+function fieldErrorsFromZod(error: z.ZodError): Partial<Record<ContactField, string>> {
+  const fieldErrors: Partial<Record<ContactField, string>> = {};
+  for (const issue of error.issues) {
+    const field = issue.path[0];
+    if (typeof field !== 'string' || !isContactField(field) || fieldErrors[field]) continue;
+    fieldErrors[field] = issue.message;
+  }
+  return fieldErrors;
+}
+
+/** Client-safe validation against the same rules as the server action. */
+export function validateContactFields(
+  fields: ContactFieldValues,
+): { ok: true } | { ok: false; fieldErrors: Partial<Record<ContactField, string>> } {
+  const parsed = contactFormSchema.safeParse({
+    ...fields,
+    contact_trap: '',
+  });
+
+  if (parsed.success) return { ok: true };
+
+  const fieldErrors = fieldErrorsFromZod(parsed.error);
+  return { ok: false, fieldErrors };
 }
 
 /**
@@ -111,12 +147,7 @@ export function parseContactForm(formData: FormData): ParsedContactForm {
       return { status: 'invalid', formError: GENERIC_FORM_ERROR };
     }
 
-    const fieldErrors: Partial<Record<ContactField, string>> = {};
-    for (const issue of parsed.error.issues) {
-      const field = issue.path[0];
-      if (typeof field !== 'string' || !isContactField(field) || fieldErrors[field]) continue;
-      fieldErrors[field] = issue.message;
-    }
+    const fieldErrors = fieldErrorsFromZod(parsed.error);
 
     return {
       status: 'invalid',
@@ -125,6 +156,6 @@ export function parseContactForm(formData: FormData): ParsedContactForm {
     };
   }
 
-  const { contact_trap: _trap, ...message } = parsed.data;
-  return { status: 'valid', message };
+  const { name, email, phone, childAge, message } = parsed.data;
+  return { status: 'valid', message: { name, email, phone, childAge, message } };
 }

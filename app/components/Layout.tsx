@@ -16,7 +16,7 @@ export function Layout({ children }: LayoutProps) {
   return (
     <div className={`min-h-screen bg-orange-50 flex flex-col ${quicksand.className}`}>
       <Header />
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         {children}
       </main>
       <Footer />

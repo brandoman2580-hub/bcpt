@@ -50,7 +50,7 @@ export default function ResourcesPage() {
                 </AccordionItem>
                 <AccordionItem value="item-3">
                   <AccordionTrigger>
-                    Use simple, clear language that matches your child&apos;s level
+                    Use simple, clear language that matches your child&apos;s communication level
                   </AccordionTrigger>
                   <AccordionContent>
                     Use short and easy-to-understand phrases to help your child process and learn language more easily.
@@ -173,10 +173,10 @@ export default function ResourcesPage() {
                 </AccordionItem>
                 <AccordionItem value="reading-3">
                   <AccordionTrigger>
-                    Ask simple questions about the story
+                    Keep reading time short and fun
                   </AccordionTrigger>
                   <AccordionContent>
-                    Easy questions encourage thinking, predicting, and talking about what happens next.
+                    For kids who cannot attend for long periods of time, use voices or talk about what you see on the page. No need to read cover-to-cover.
                   </AccordionContent>
                 </AccordionItem>
                 <AccordionItem value="reading-4">
