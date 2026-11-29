@@ -70,17 +70,17 @@ export async function sendContactMessage(
     console.error(`Contact form delivery failed (${code}).`);
     if (code === 'activation_required') {
       console.error(
-        'FormSubmit sent an Activate Form email to bcptspeechservices@outlook.com. Click that link once, then retry.',
+        'FormSubmit sent an Activate Form email to bcptspeechservices@outlook.com. Click that link once for the stable site origin (NEXT_PUBLIC_SITE_URL / CONTACT_FORMSUBMIT_ORIGIN), then retry. Do not use VERCEL_URL as the FormSubmit origin.',
       );
       return { ok: false, error: ACTIVATION_ERROR };
     }
     if (code === 'not_configured') {
       console.error(
-        'Mail is not configured. Default delivery uses FormSubmit (check the clinic inbox for an Activate Form email), or set RESEND_API_KEY / SMTP_*.',
+        'Mail is not configured. Default delivery uses FormSubmit (check the clinic inbox for an Activate Form email), or set RESEND_API_KEY.',
       );
     } else if (code === 'auth_rejected') {
       console.error(
-        'Outlook rejected SMTP login (5.7.139 SmtpClientAuthentication disabled is common on Outlook.com). FormSubmit/Resend does not need SMTP AUTH.',
+        'Outlook rejected SMTP login (5.7.139 SmtpClientAuthentication disabled is common on Outlook.com). Unset CONTACT_DELIVERY=smtp so FormSubmit is used instead.',
       );
     }
     return { ok: false, error: DELIVERY_ERROR };

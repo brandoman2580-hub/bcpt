@@ -9,6 +9,8 @@ import {
   buildContactEmail,
   CONTACT_RECIPIENT,
   MailNotConfiguredError,
+  resolveFormSubmitOrigin,
+  resolvePublicSiteOrigin,
 } from './message';
 import type { ContactMessage } from './schema';
 
@@ -20,6 +22,16 @@ function assertResendKey(env: Record<string, string | undefined>): string {
     throw new MailNotConfiguredError();
   }
   return key;
+}
+
+function isOutlookSmtpAuthDisabledError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const message = error.message;
+  if (/5\.7\.139|SmtpClientAuthentication is disabled/i.test(message)) return true;
+  if (typeof error === 'object' && error && 'responseCode' in error) {
+    return (error as { responseCode?: number }).responseCode === 535;
+  }
+  return false;
 }
 
 function withCidLogo(html: string, logoUrl: string | null): string {
@@ -86,17 +98,16 @@ async function deliverWithFormSubmit(message: ContactMessage): Promise<void> {
     throw new Error('Refusing to deliver to an unexpected recipient.');
   }
 
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
+  const formOrigin = resolveFormSubmitOrigin(process.env);
+  const publicOrigin = resolvePublicSiteOrigin(process.env);
 
   const response = await fetch(`https://formsubmit.co/ajax/${CONTACT_RECIPIENT}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      Origin: siteUrl,
-      Referer: `${siteUrl}/contact`,
+      Origin: formOrigin,
+      Referer: `${formOrigin}/contact`,
     },
     body: JSON.stringify({
       name: message.name,
@@ -107,6 +118,8 @@ async function deliverWithFormSubmit(message: ContactMessage): Promise<void> {
       _replyto: message.email,
       _subject: email.subject,
       _template: 'box',
+      // Real visitor site for the notification body; activation stays on formOrigin.
+      _url: `${publicOrigin}/contact`,
     }),
   });
 
@@ -187,31 +200,35 @@ async function deliverWithSmtp(message: ContactMessage): Promise<void> {
 
 /**
  * Delivers one contact message to the clinic mailbox.
- * Order: Resend (branded HTML) → FormSubmit (reliable Outlook path) → SMTP fallback.
- * Set CONTACT_DELIVERY=smtp to force the branded HTML SMTP path.
- * Personal Outlook.com mailboxes often block SMTP AUTH (5.7.139).
+ * Order: Resend (branded HTML) → FormSubmit (reliable Outlook path).
+ * SMTP is opt-in only via CONTACT_DELIVERY=smtp; personal Outlook.com often
+ * blocks SMTP AUTH (5.7.139), so it must not mask FormSubmit errors.
  */
 export async function deliverContactMessage(message: ContactMessage): Promise<void> {
   if (process.env.RESEND_API_KEY?.trim()) {
-    await deliverWithResend(message);
-    return;
+    try {
+      await deliverWithResend(message);
+      return;
+    } catch (error) {
+      // Invalid/placeholder keys should not block the Outlook-safe FormSubmit path.
+      if (!(error instanceof MailNotConfiguredError)) throw error;
+    }
   }
 
   const preferSmtp = process.env.CONTACT_DELIVERY?.trim().toLowerCase() === 'smtp';
   if (preferSmtp) {
-    await deliverWithSmtp(message);
-    return;
+    try {
+      await deliverWithSmtp(message);
+      return;
+    } catch (error) {
+      if (!isOutlookSmtpAuthDisabledError(error)) throw error;
+      console.error(
+        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Falling back to FormSubmit.',
+      );
+    }
   }
 
-  try {
-    await deliverWithFormSubmit(message);
-  } catch (error) {
-    // If SMTP credentials exist, try them as a last resort (branded HTML).
-    try {
-      assertSmtpConfig(process.env);
-    } catch {
-      throw error;
-    }
-    await deliverWithSmtp(message);
-  }
+  // Do not fall back to Outlook SMTP here. Credentials may exist, but personal
+  // Outlook.com rejects SMTP AUTH and that failure was hiding FormSubmit activation errors.
+  await deliverWithFormSubmit(message);
 }

@@ -3,6 +3,46 @@ import type { ContactMessage } from './schema';
 /** The only address this form is allowed to deliver to. */
 export const CONTACT_RECIPIENT = 'bcptspeechservices@outlook.com';
 
+/** Stable production site — used for public `_url` / logo links. */
+export const CANONICAL_SITE_ORIGIN = 'https://bcpt-swart.vercel.app';
+
+/**
+ * FormSubmit activation channel already confirmed for this mailbox.
+ * Do not swap this for VERCEL_URL or an unactivated public hostname — that
+ * re-triggers “Activate Form” and breaks production delivery.
+ */
+export const FORMSUBMIT_ACTIVATED_ORIGIN = 'http://localhost:3000';
+
+/**
+ * Public site origin for `_url` / logo links. May use VERCEL_URL as a last resort
+ * because it only affects displayed links, not FormSubmit activation.
+ */
+export function resolvePublicSiteOrigin(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const explicit = env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, '');
+  if (explicit) return explicit;
+  const vercel = env.VERCEL_URL?.trim().replace(/\/$/, '');
+  if (vercel) return `https://${vercel}`;
+  return CANONICAL_SITE_ORIGIN;
+}
+
+/**
+ * FormSubmit keys one-time activation to Origin/Referer. Changing that value
+ * (for example using VERCEL_URL, which differs per deploy) re-triggers
+ * activation and breaks delivery. Keep this origin stable across environments.
+ */
+export function resolveFormSubmitOrigin(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const explicit = env.CONTACT_FORMSUBMIT_ORIGIN?.trim().replace(/\/$/, '');
+  if (explicit) return explicit;
+
+  // Intentionally ignore NEXT_PUBLIC_SITE_URL / VERCEL_URL here. Those values
+  // change or are not activated, which caused recurring production failures.
+  return FORMSUBMIT_ACTIVATED_ORIGIN;
+}
+
 const HEADER_CONTROL = /[\u0000-\u001F\u007F\u2028\u2029]/g;
 const MIME_HEADER_LINE =
   /^(--|content-|mime-version:|subject:|from:|to:|cc:|bcc:|reply-to:|return-path:|sender:)/i;

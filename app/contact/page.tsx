@@ -1,4 +1,4 @@
-import { Phone, Mail, MapPin, Clock } from 'lucide-react';
+import { Phone, Mail, MapPin, Clock, CreditCard } from 'lucide-react';
 import { ContactForm } from './contact-form';
 
 export default function ContactPage() {
@@ -77,6 +77,18 @@ export default function ContactPage() {
                       <h3 className="text-lg font-medium text-gray-800 mb-1">Hours</h3>
                       <p className="text-gray-600">
                         Thursday & Friday: 9:00 AM - 4:30 PM
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-4">
+                    <div className="w-12 h-12 bg-gradient-to-br from-teal-400 to-blue-400 rounded-xl flex items-center justify-center flex-shrink-0">
+                      <CreditCard className="text-white" size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-medium text-gray-800 mb-1">Payment & Insurance</h3>
+                      <p className="text-gray-600">
+                        Not accepting insurance at this time.
                       </p>
                     </div>
                   </div>

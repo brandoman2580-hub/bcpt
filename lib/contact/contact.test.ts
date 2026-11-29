@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertSmtpConfig, buildContactEmail, CONTACT_RECIPIENT, MailNotConfiguredError } from './message';
+import {
+  assertSmtpConfig,
+  buildContactEmail,
+  CANONICAL_SITE_ORIGIN,
+  CONTACT_RECIPIENT,
+  FORMSUBMIT_ACTIVATED_ORIGIN,
+  MailNotConfiguredError,
+  resolveFormSubmitOrigin,
+  resolvePublicSiteOrigin,
+} from './message';
 import { createRateLimiter } from './rate-limit';
 import { formatPhoneInput, formatUsPhone, normalizePhoneDigits } from './phone';
 import { parseContactForm, validateContactFields, type ContactMessage } from './schema';
@@ -229,6 +238,30 @@ test('refuses an SMTP login that is not the clinic mailbox', () => {
   assert.equal(config.password, 'abcdefghijklmnop');
   assert.equal(config.host, 'smtp-mail.outlook.com');
   assert.equal(config.port, 587);
+});
+
+test('keeps FormSubmit activation on a stable origin and never uses VERCEL_URL', () => {
+  assert.equal(resolveFormSubmitOrigin({}), FORMSUBMIT_ACTIVATED_ORIGIN);
+  assert.equal(
+    resolveFormSubmitOrigin({
+      VERCEL_URL: 'bcpt-git-feature-team.vercel.app',
+      NEXT_PUBLIC_SITE_URL: 'https://bcpt-swart.vercel.app',
+    }),
+    FORMSUBMIT_ACTIVATED_ORIGIN,
+  );
+  assert.equal(
+    resolveFormSubmitOrigin({
+      CONTACT_FORMSUBMIT_ORIGIN: 'https://bcpt-swart.vercel.app/',
+      NEXT_PUBLIC_SITE_URL: 'https://example.com',
+      VERCEL_URL: 'bcpt-git-feature-team.vercel.app',
+    }),
+    'https://bcpt-swart.vercel.app',
+  );
+  assert.equal(
+    resolvePublicSiteOrigin({ VERCEL_URL: 'bcpt-swart.vercel.app' }),
+    'https://bcpt-swart.vercel.app',
+  );
+  assert.equal(resolvePublicSiteOrigin({}), CANONICAL_SITE_ORIGIN);
 });
 
 test('rate limit closes after the configured number of attempts', () => {
