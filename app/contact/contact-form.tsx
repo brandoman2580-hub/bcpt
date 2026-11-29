@@ -1,11 +1,12 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState, useTransition } from 'react';
 import { Send } from 'lucide-react';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
 import { Label } from '@/app/components/ui/label';
 import { Textarea } from '@/app/components/ui/textarea';
+import { deliverContactViaFormSubmitBrowser } from '@/lib/contact/formsubmit-browser';
 import { formatPhoneInput } from '@/lib/contact/phone';
 import {
   validateContactFields,
@@ -33,23 +34,8 @@ function fieldErrorId(field: ContactField): string {
 export function ContactForm() {
   const [fields, setFields] = useState<ContactFieldValues>(emptyFields);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ContactField, string>>>({});
-  const [state, formAction, isPending] = useActionState<ContactActionResult | null, FormData>(
-    sendContactMessage,
-    null,
-  );
-  const [handledState, setHandledState] = useState(state);
-
-  // Reset controlled fields when a new successful action result arrives.
-  // Adjusting state during render avoids an effect-driven cascading update.
-  if (state !== handledState) {
-    setHandledState(state);
-    if (state?.ok) {
-      setFields(emptyFields);
-      setFieldErrors({});
-    } else if (state && !state.ok) {
-      setFieldErrors(state.fieldErrors ?? {});
-    }
-  }
+  const [state, setState] = useState<ContactActionResult | null>(null);
+  const [isPending, startTransition] = useTransition();
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = event.target;
@@ -65,15 +51,49 @@ export function ContactForm() {
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    const result = validateContactFields(fields);
-    if (!result.ok) {
-      event.preventDefault();
-      setFieldErrors(result.fieldErrors);
+    event.preventDefault();
+
+    const clientValidation = validateContactFields(fields);
+    if (!clientValidation.ok) {
+      setFieldErrors(clientValidation.fieldErrors);
+      setState(null);
+      return;
     }
+
+    const formData = new FormData(event.currentTarget);
+
+    startTransition(async () => {
+      setState(null);
+      const serverResult = await sendContactMessage(null, formData);
+
+      if (!serverResult.ok) {
+        setFieldErrors(serverResult.fieldErrors ?? {});
+        setState(serverResult);
+        return;
+      }
+
+      if (!serverResult.clientDelivery) {
+        setFields(emptyFields);
+        setFieldErrors({});
+        setState({ ok: true });
+        return;
+      }
+
+      // Cloudflare blocks FormSubmit from Vercel serverless — finish in the browser.
+      const browserResult = await deliverContactViaFormSubmitBrowser(serverResult.clientDelivery);
+      if (!browserResult.ok) {
+        setState({ ok: false, error: browserResult.error });
+        return;
+      }
+
+      setFields(emptyFields);
+      setFieldErrors({});
+      setState({ ok: true });
+    });
   };
 
   return (
-    <form action={formAction} onSubmit={handleSubmit} noValidate className="space-y-6" aria-busy={isPending}>
+    <form onSubmit={handleSubmit} noValidate className="space-y-6" aria-busy={isPending}>
       <div className="absolute -left-[9999px] h-px w-px overflow-hidden" aria-hidden="true">
         <label htmlFor="contact_trap">Leave this field empty</label>
         <input id="contact_trap" name="contact_trap" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
