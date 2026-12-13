@@ -3,6 +3,7 @@ import 'server-only';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 import {
   assertSmtpConfig,
   buildContactEmail,
@@ -13,6 +14,14 @@ import type { ContactMessage } from './schema';
 
 const EMAIL_LOGO_CID = 'bcpt-icon@blossoming-connections';
 
+function assertResendKey(env: Record<string, string | undefined>): string {
+  const key = env.RESEND_API_KEY?.trim() ?? '';
+  if (!key || key === 'RESEND_API_KEY' || !key.startsWith('re_')) {
+    throw new MailNotConfiguredError();
+  }
+  return key;
+}
+
 function isOutlookSmtpAuthDisabledError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message;
@@ -21,6 +30,15 @@ function isOutlookSmtpAuthDisabledError(error: unknown): boolean {
     return (error as { responseCode?: number }).responseCode === 535;
   }
   return false;
+}
+
+function hasSmtpCredentials(env: Record<string, string | undefined> = process.env): boolean {
+  try {
+    assertSmtpConfig(env);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function withCidLogo(html: string, logoUrl: string | null): string {
@@ -36,6 +54,45 @@ function withCidLogo(html: string, logoUrl: string | null): string {
 async function loadEmailLogo(): Promise<Buffer> {
   const logoPath = path.join(process.cwd(), 'public', 'bcpt-icon-email.png');
   return readFile(logoPath);
+}
+
+async function deliverWithResend(message: ContactMessage): Promise<void> {
+  const apiKey = assertResendKey(process.env);
+  const email = buildContactEmail(message);
+
+  if (email.to !== CONTACT_RECIPIENT) {
+    throw new Error('Refusing to deliver to an unexpected recipient.');
+  }
+
+  const resend = new Resend(apiKey);
+  const from =
+    process.env.RESEND_FROM?.trim() || 'Blossoming Connections <onboarding@resend.dev>';
+  const logo = await loadEmailLogo();
+
+  const { error } = await resend.emails.send({
+    from,
+    to: [email.to],
+    replyTo: email.replyTo,
+    subject: email.subject,
+    text: email.text,
+    html: withCidLogo(email.html, email.logoUrl),
+    attachments: [
+      {
+        filename: 'bcpt-icon-email.png',
+        content: logo,
+        contentId: EMAIL_LOGO_CID,
+        contentType: 'image/png',
+      },
+    ],
+  });
+
+  if (error) {
+    const err = new Error(error.message || 'Resend delivery failed');
+    Object.assign(err, {
+      responseCode: typeof error.statusCode === 'number' ? error.statusCode : undefined,
+    });
+    throw err;
+  }
 }
 
 async function deliverWithSmtp(message: ContactMessage): Promise<void> {
@@ -103,19 +160,26 @@ export type ServerMailDeliveryResult =
   | { status: 'failed'; error: unknown };
 
 /**
- * Delivers contact mail on the server with Nodemailer/SMTP only.
- * Always sends to the clinic inbox. No Resend, FormSubmit, or visitor verification.
+ * Delivers contact mail on the server.
+ * Prefer Resend when RESEND_API_KEY is set; otherwise Nodemailer/SMTP.
+ * Always sends to the clinic inbox. No FormSubmit or visitor verification.
  */
 export async function tryServerMailDelivery(
   message: ContactMessage,
 ): Promise<ServerMailDeliveryResult> {
-  try {
-    assertSmtpConfig(process.env);
-  } catch (error) {
-    return {
-      status: 'failed',
-      error: error instanceof MailNotConfiguredError ? error : new MailNotConfiguredError(),
-    };
+  if (process.env.RESEND_API_KEY?.trim()) {
+    try {
+      await deliverWithResend(message);
+      return { status: 'delivered' };
+    } catch (error) {
+      if (!(error instanceof MailNotConfiguredError)) {
+        return { status: 'failed', error };
+      }
+    }
+  }
+
+  if (!hasSmtpCredentials()) {
+    return { status: 'failed', error: new MailNotConfiguredError() };
   }
 
   try {
@@ -124,7 +188,7 @@ export async function tryServerMailDelivery(
   } catch (error) {
     if (isOutlookSmtpAuthDisabledError(error)) {
       console.error(
-        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Enable SMTP AUTH for bcptspeechservices@outlook.com (https://aka.ms/smtp_auth_disabled). SMTP_PASSWORD alone is not enough.',
+        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Set RESEND_API_KEY or enable SMTP AUTH (https://aka.ms/smtp_auth_disabled).',
       );
     }
     return { status: 'failed', error };
