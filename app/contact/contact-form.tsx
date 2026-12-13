@@ -6,7 +6,6 @@ import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
 import { Label } from '@/app/components/ui/label';
 import { Textarea } from '@/app/components/ui/textarea';
-import { deliverContactViaFormSubmitBrowser } from '@/lib/contact/formsubmit-browser';
 import { formatPhoneInput } from '@/lib/contact/phone';
 import {
   validateContactFields,
@@ -69,20 +68,6 @@ export function ContactForm() {
       if (!serverResult.ok) {
         setFieldErrors(serverResult.fieldErrors ?? {});
         setState(serverResult);
-        return;
-      }
-
-      if (!serverResult.clientDelivery) {
-        setFields(emptyFields);
-        setFieldErrors({});
-        setState({ ok: true });
-        return;
-      }
-
-      // Cloudflare blocks FormSubmit from Vercel serverless — finish in the browser.
-      const browserResult = await deliverContactViaFormSubmitBrowser(serverResult.clientDelivery);
-      if (!browserResult.ok) {
-        setState({ ok: false, error: browserResult.error });
         return;
       }
 

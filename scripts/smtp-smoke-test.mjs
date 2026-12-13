@@ -1,10 +1,12 @@
 /**
- * Sends one test message using FormSubmit with the same origin rules as the app.
+ * Verifies Nodemailer/SMTP login against the configured clinic mailbox.
+ * Does not print secrets. Exit 0 only when SMTP AUTH succeeds.
  *
  * Usage: node scripts/smtp-smoke-test.mjs
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import nodemailer from 'nodemailer';
 
 function loadEnvLocal() {
   const filePath = path.join(process.cwd(), '.env.local');
@@ -29,65 +31,41 @@ function loadEnvLocal() {
 loadEnvLocal();
 
 const CONTACT_RECIPIENT = 'bcptspeechservices@outlook.com';
-const CANONICAL_SITE_ORIGIN = 'https://bcpt-swart.vercel.app';
-const FORMSUBMIT_ACTIVATED_ORIGIN = 'http://localhost:3000';
+const user = (process.env.SMTP_USER || '').trim().toLowerCase();
+const password = (process.env.SMTP_PASSWORD || '').trim().replace(/\s+/g, '');
+const host = (process.env.SMTP_HOST || '').trim().toLowerCase();
+const port = Number.parseInt((process.env.SMTP_PORT || '').trim(), 10);
 
-function resolveFormSubmitOrigin(env) {
-  const explicit = env.CONTACT_FORMSUBMIT_ORIGIN?.trim().replace(/\/$/, '');
-  if (explicit) return explicit;
-  return FORMSUBMIT_ACTIVATED_ORIGIN;
+if (user !== CONTACT_RECIPIENT || !password || !host || !Number.isInteger(port)) {
+  console.error('SMTP_* env is missing or SMTP_USER is not the clinic inbox.');
+  process.exit(1);
 }
 
-function resolvePublicSiteOrigin(env) {
-  const explicit = env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, '');
-  if (explicit) return explicit;
-  const vercel = env.VERCEL_URL?.trim().replace(/\/$/, '');
-  if (vercel) return `https://${vercel}`;
-  return CANONICAL_SITE_ORIGIN;
-}
+console.log('SMTP host:', host);
+console.log('SMTP port:', port);
+console.log('SMTP user:', user);
 
-const formOrigin = resolveFormSubmitOrigin(process.env);
-const publicOrigin = resolvePublicSiteOrigin(process.env);
-
-console.log('FormSubmit origin:', formOrigin);
-console.log('Public site origin:', publicOrigin);
-
-const response = await fetch(`https://formsubmit.co/ajax/${CONTACT_RECIPIENT}`, {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    Origin: formOrigin,
-    Referer: `${formOrigin}/contact`,
-  },
-  body: JSON.stringify({
-    name: 'SMTP Smoke Test',
-    email: 'smoke-test@example.com',
-    phone: '(509) 499-6047',
-    childAge: '2 years old',
-    message: 'This is an automated smoke test from scripts/smtp-smoke-test.mjs.',
-    _replyto: 'smoke-test@example.com',
-    _subject: 'Website message from SMTP Smoke Test',
-    _template: 'box',
-    _url: `${publicOrigin}/contact`,
-  }),
+const transport = nodemailer.createTransport({
+  host,
+  port,
+  secure: port === 465,
+  requireTLS: port !== 465,
+  auth: { user, pass: password },
 });
 
-const payload = await response.json().catch(() => null);
-console.log('status', response.status);
-console.log(payload);
-
-if (payload?.success === true || payload?.success === 'true') {
-  console.log('Send OK via FormSubmit');
+try {
+  await transport.verify();
+  console.log('SMTP verify: OK');
   process.exit(0);
-}
-
-if (typeof payload?.message === 'string' && /activation/i.test(payload.message)) {
-  console.error(
-    'FormSubmit needs a one-time activation for this origin. Check bcptspeechservices@outlook.com for Activate Form, click it, then re-run.',
-  );
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error('SMTP verify FAIL:', message.slice(0, 400));
+  if (/5\.7\.139|SmtpClientAuthentication is disabled/i.test(message)) {
+    console.error(
+      'Enable SMTP AUTH for the clinic mailbox (https://aka.ms/smtp_auth_disabled) or set RESEND_API_KEY.',
+    );
+  }
   process.exit(2);
+} finally {
+  transport.close();
 }
-
-console.error('Send failed');
-process.exit(1);

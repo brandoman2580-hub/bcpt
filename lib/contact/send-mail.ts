@@ -32,6 +32,15 @@ function isOutlookSmtpAuthDisabledError(error: unknown): boolean {
   return false;
 }
 
+function hasSmtpCredentials(env: Record<string, string | undefined> = process.env): boolean {
+  try {
+    assertSmtpConfig(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function withCidLogo(html: string, logoUrl: string | null): string {
   if (!logoUrl) {
     return html.replace(
@@ -148,17 +157,23 @@ async function deliverWithSmtp(message: ContactMessage): Promise<void> {
 
 export type ServerMailDeliveryResult =
   | { status: 'delivered' }
-  | { status: 'use_client_formsubmit' }
   | { status: 'failed'; error: unknown };
 
 /**
- * Attempts server-side delivery only (Resend / optional SMTP).
- * FormSubmit must run in the browser: Cloudflare challenges Vercel IPs.
+ * Delivers contact mail on the server only.
+ * Prefer Resend when configured; otherwise Nodemailer/SMTP to the clinic inbox.
+ * FormSubmit is intentionally not used — it requires Activate Form verification.
  */
 export async function tryServerMailDelivery(
   message: ContactMessage,
 ): Promise<ServerMailDeliveryResult> {
-  if (process.env.RESEND_API_KEY?.trim()) {
+  const deliveryPreference = process.env.CONTACT_DELIVERY?.trim().toLowerCase();
+  const preferSmtp = deliveryPreference === 'smtp';
+  const preferResend = deliveryPreference === 'resend';
+  const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+  const hasSmtp = hasSmtpCredentials();
+
+  if (!preferSmtp && (preferResend || hasResend)) {
     try {
       await deliverWithResend(message);
       return { status: 'delivered' };
@@ -169,20 +184,22 @@ export async function tryServerMailDelivery(
     }
   }
 
-  const preferSmtp = process.env.CONTACT_DELIVERY?.trim().toLowerCase() === 'smtp';
-  if (preferSmtp) {
+  if (preferSmtp || hasSmtp) {
     try {
       await deliverWithSmtp(message);
       return { status: 'delivered' };
     } catch (error) {
-      if (!isOutlookSmtpAuthDisabledError(error)) {
-        return { status: 'failed', error };
+      if (isOutlookSmtpAuthDisabledError(error)) {
+        console.error(
+          'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Enable SMTP AUTH for bcptspeechservices@outlook.com or set RESEND_API_KEY.',
+        );
       }
-      console.error(
-        'Outlook SMTP AUTH is disabled for this mailbox (5.7.139). Using browser FormSubmit instead.',
-      );
+      return { status: 'failed', error };
     }
   }
 
-  return { status: 'use_client_formsubmit' };
+  return {
+    status: 'failed',
+    error: new MailNotConfiguredError(),
+  };
 }

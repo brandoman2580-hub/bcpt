@@ -22,7 +22,6 @@ function clientAddress(headerStore: Headers): string {
 
 function deliveryErrorCode(error: unknown): string {
   if (error instanceof MailNotConfiguredError) return 'not_configured';
-  if (error instanceof Error && /activation/i.test(error.message)) return 'activation_required';
   if (typeof error === 'object' && error && 'responseCode' in error) {
     const code = error.responseCode;
     if (typeof code === 'number') {
@@ -30,16 +29,16 @@ function deliveryErrorCode(error: unknown): string {
       return `smtp_${code}`;
     }
   }
-  if (error instanceof Error && /invalid login|authentication failed/i.test(error.message)) {
+  if (error instanceof Error && /invalid login|authentication failed|5\.7\.139/i.test(error.message)) {
     return 'auth_rejected';
   }
   return 'unavailable';
 }
 
 /**
- * Validates and rate-limits the contact form. Delivers on the server when Resend
- * (or opt-in SMTP) is configured; otherwise returns `clientDelivery` so the
- * browser can finish via FormSubmit (Cloudflare blocks FormSubmit from Vercel).
+ * Validates, rate-limits, and delivers the contact form on the server.
+ * Mail goes only to the clinic inbox via Resend or Nodemailer/SMTP.
+ * There is no email verification / Activate Form step for the visitor.
  */
 export async function sendContactMessage(
   _previous: ContactActionResult | null,
@@ -68,9 +67,6 @@ export async function sendContactMessage(
   if (delivery.status === 'delivered') {
     return { ok: true };
   }
-  if (delivery.status === 'use_client_formsubmit') {
-    return { ok: true, clientDelivery: parsed.message };
-  }
 
   const code = deliveryErrorCode(delivery.error);
   const detail =
@@ -78,7 +74,12 @@ export async function sendContactMessage(
   console.error(`Contact form delivery failed (${code}): ${detail}`);
   if (code === 'auth_rejected') {
     console.error(
-      'Outlook rejected SMTP login (5.7.139). Unset CONTACT_DELIVERY=smtp or set RESEND_API_KEY.',
+      'Outlook rejected SMTP login (5.7.139). Enable SMTP AUTH for the clinic mailbox or set RESEND_API_KEY.',
+    );
+  }
+  if (code === 'not_configured') {
+    console.error(
+      'No mail transport configured. Set RESEND_API_KEY, or set SMTP_* credentials with SMTP AUTH enabled.',
     );
   }
   return { ok: false, error: DELIVERY_ERROR };
