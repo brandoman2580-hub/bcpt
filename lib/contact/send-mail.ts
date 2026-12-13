@@ -66,7 +66,8 @@ async function deliverWithResend(message: ContactMessage): Promise<void> {
 
   const resend = new Resend(apiKey);
   const from =
-    process.env.RESEND_FROM?.trim() || 'Blossoming Connections <onboarding@resend.dev>';
+    process.env.RESEND_FROM?.trim().replace(/[\r\n]/g, '') ||
+    'Blossoming Connections <onboarding@resend.dev>';
   const logo = await loadEmailLogo();
 
   const { error } = await resend.emails.send({
