@@ -62,7 +62,7 @@ try {
   console.error('SMTP verify FAIL:', message.slice(0, 400));
   if (/5\.7\.139|SmtpClientAuthentication is disabled/i.test(message)) {
     console.error(
-      'Enable SMTP AUTH for the clinic mailbox (https://aka.ms/smtp_auth_disabled) or set RESEND_API_KEY.',
+      'Enable SMTP AUTH for the clinic mailbox (https://aka.ms/smtp_auth_disabled). SMTP_PASSWORD alone is not enough.',
     );
   }
   process.exit(2);
