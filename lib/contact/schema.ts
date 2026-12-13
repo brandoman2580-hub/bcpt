@@ -80,11 +80,6 @@ export type ContactMessage = Omit<z.infer<typeof contactFormSchema>, 'contact_tr
 export type ContactActionResult =
   | {
       ok: true;
-      /**
-       * When set, the browser must finish delivery via FormSubmit.
-       * Cloudflare blocks FormSubmit calls from Vercel serverless IPs.
-       */
-      clientDelivery?: ContactMessage;
     }
   | {
       ok: false;
