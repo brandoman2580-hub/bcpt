@@ -37,8 +37,8 @@ function deliveryErrorCode(error: unknown): string {
 
 /**
  * Validates, rate-limits, and delivers the contact form on the server.
- * Mail goes only to the clinic inbox via Nodemailer/SMTP.
- * There is no email verification / Activate Form step for the visitor.
+ * Prefers Resend when RESEND_API_KEY is set; otherwise Nodemailer/SMTP.
+ * Mail goes only to the clinic inbox. No visitor email verification.
  */
 export async function sendContactMessage(
   _previous: ContactActionResult | null,
@@ -74,12 +74,12 @@ export async function sendContactMessage(
   console.error(`Contact form delivery failed (${code}): ${detail}`);
   if (code === 'auth_rejected') {
     console.error(
-      'Outlook rejected SMTP login (5.7.139). Enable SMTP AUTH for the clinic mailbox (https://aka.ms/smtp_auth_disabled).',
+      'Outlook rejected SMTP login (5.7.139). Prefer RESEND_API_KEY, or enable SMTP AUTH for the clinic mailbox.',
     );
   }
   if (code === 'not_configured') {
     console.error(
-      'SMTP is not configured. Set SMTP_USER, SMTP_PASSWORD, SMTP_HOST, and SMTP_PORT with SMTP AUTH enabled.',
+      'No mail transport configured. Set RESEND_API_KEY, or set SMTP_* with SMTP AUTH enabled.',
     );
   }
   return { ok: false, error: DELIVERY_ERROR };
