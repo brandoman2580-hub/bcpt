@@ -88,7 +88,9 @@ async function deliverWithResend(message: ContactMessage): Promise<void> {
   });
 
   if (error) {
-    const err = new Error(error.message || 'Resend delivery failed');
+    const detail = [error.name, error.message].filter(Boolean).join(': ') || 'Resend delivery failed';
+    console.error(`Resend delivery rejected: ${detail.slice(0, 300)}`);
+    const err = new Error(detail);
     Object.assign(err, {
       responseCode: typeof error.statusCode === 'number' ? error.statusCode : undefined,
     });
@@ -168,18 +170,26 @@ export type ServerMailDeliveryResult =
 export async function tryServerMailDelivery(
   message: ContactMessage,
 ): Promise<ServerMailDeliveryResult> {
-  if (process.env.RESEND_API_KEY?.trim()) {
+  const hasResendKey = Boolean(process.env.RESEND_API_KEY?.trim());
+  const hasSmtp = hasSmtpCredentials();
+  console.info(
+    `Contact delivery transport: resendKey=${hasResendKey} smtpConfigured=${hasSmtp}`,
+  );
+
+  if (hasResendKey) {
     try {
       await deliverWithResend(message);
       return { status: 'delivered' };
     } catch (error) {
       if (!(error instanceof MailNotConfiguredError)) {
+        const detail = error instanceof Error ? error.message.slice(0, 300) : String(error);
+        console.error(`Resend path failed; not falling back to SMTP. ${detail}`);
         return { status: 'failed', error };
       }
     }
   }
 
-  if (!hasSmtpCredentials()) {
+  if (!hasSmtp) {
     return { status: 'failed', error: new MailNotConfiguredError() };
   }
 
